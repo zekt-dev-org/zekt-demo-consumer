@@ -16,37 +16,14 @@ jobs:
 
       - name: "Delete old demo directories"
         run: |
-          echo "🧹 Cleaning up demo pages older than 24 hours..."
-          CUTOFF=$(date -d '24 hours ago' +%s 2>/dev/null || date -v-24H +%s)
-          DELETED=0
+          bash .github/scripts/remove-old-pages.sh
 
-          for dir in docs/demo-*/; do
-            [ -d "$dir" ] || continue
-
-            # Get last commit date for this directory
-            LAST_COMMIT=$(git log -1 --format=%ct -- "$dir" 2>/dev/null || echo "0")
-
-            if [ "$LAST_COMMIT" -lt "$CUTOFF" ]; then
-              DIR_NAME=$(basename "$dir")
-              COMMIT_DATE=$(date -d @"$LAST_COMMIT" 2>/dev/null || date -r "$LAST_COMMIT")
-              echo "  🗑️  Deleting: $DIR_NAME (last commit: $COMMIT_DATE)"
-              rm -rf "$dir"
-              DELETED=$((DELETED + 1))
-            else
-              echo "  ✅ Keeping: $(basename "$dir") (recent)"
-            fi
-          done
-
-          echo ""
-          echo "Summary: $DELETED directories marked for deletion"
-
-          if [ "$DELETED" -gt 0 ]; then
-            git config user.name "zekt-deploy-bot"
-            git config user.email "deploy@zekt.io"
-            git add docs/
-            git commit -m "🧹 Cleanup: removed $DELETED old demo pages"
-            git push
-            echo "✅ Cleaned up $DELETED demo pages and pushed"
-          else
+          git add docs/
+          if git diff --cached --quiet; then
             echo "✅ No old demo pages to clean up"
+          else
+            git config user.name "zekt-deploy-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "🧹 Cleanup: removed old demo pages"
+            git push
           fi
