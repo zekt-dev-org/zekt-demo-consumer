@@ -2,7 +2,7 @@
 
 **Ship It Demo — Consumer Repository**
 
-Part of the [Zekt](https://zekt.io) "Ship It 🚀" live deploy demo (Spec 030).
+Part of the [Zekt](https://www.zekt.dev) "Ship It 🚀" live deploy demo (Spec 030).
 
 ## Purpose
 
@@ -59,7 +59,7 @@ Set `ZEKT_DEMO_API` under **Settings → Secrets and variables → Actions → V
 
 ## Cleanup
 
-Demo pages are automatically deleted after 24 hours by the cleanup workflow. You can also trigger cleanup manually from the **Actions** tab.
+Demo pages older than 24 hours are deleted by the nightly cleanup workflow, and by every new deploy. You can also trigger cleanup manually from the **Actions** tab.
 
 ## Related
 
