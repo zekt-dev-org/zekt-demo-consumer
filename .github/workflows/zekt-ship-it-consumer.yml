@@ -1,200 +1,76 @@
 name: "Ship It - Deploy Page"
 
+# Started by Zekt when zekt-demo-provider sends the event this repository subscribes to. It publishes the page in the
+# event to GitHub Pages. It has no access to the repository that built the page.
+
 on:
   repository_dispatch:
     types: [ship-it-demo]
 
+permissions:
+  id-token: write # the progress reports identify this run with GitHub's OIDC token
+  contents: write # the page is published by pushing it to docs/
+
 jobs:
   deploy-page:
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write   # Spec 119, 4.8 — mint the OIDC token the Zekt demo API requires
-      contents: write  # the Deploy step commits and pushes to trigger GitHub Pages
+    timeout-minutes: 8
+    # What the event carries reaches a script only through the environment. Written as an expression inside `run:`, a
+    # quote in it would become part of the script.
+    env:
+      WORKFLOW: consumer
+      TOTAL_STEPS: 4
+      DEMO_API: ${{ vars.ZEKT_DEMO_API }}
+      CORRELATION_ID: ${{ github.event.client_payload.zekt.payload.correlationId }}
     steps:
-      # Spec 119, 4.8 — the Zekt demo API authenticates progress reports with the GitHub
-      # Actions OIDC token. It used to accept any caller quoting a correlation id, and that id
-      # is public: it is echoed below, shown in this run's inputs, and printed on the deployed
-      # page. The OIDC token is minted per run and masked immediately — never let it reach a
-      # log, or this is back where it started.
-      - name: Mint Zekt OIDC token
-        shell: bash
-        run: |
-          RESPONSE=$(curl -sSL \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://zekt" || echo '')
-          TOKEN=$(echo "$RESPONSE" | jq -r '.value // empty' 2>/dev/null || echo '')
-          if [ -z "$TOKEN" ]; then
-            echo "::warning::Could not mint a Zekt OIDC token; progress reports will be unauthenticated."
-          else
-            echo "::add-mask::$TOKEN"
-            echo "ZEKT_OIDC_TOKEN=$TOKEN" >> "$GITHUB_ENV"
-            echo "🔑 Zekt OIDC token minted"
-          fi
-
-
-      # ── Step 1: Receive event ─────────────────────────────────────────
-      - name: "Step 1: Receive Zekt event"
-        id: init
-        run: |
-          CORRELATION="${{ github.event.client_payload.zekt.payload.correlationId }}"
-          echo "correlation=$CORRELATION" >> "$GITHUB_OUTPUT"
-          echo "📨 Received page from provider"
-          echo "   Correlation: $CORRELATION"
-
-          DEMO_API="${{ vars.ZEKT_DEMO_API }}"
-          echo "📡 ZEKT_DEMO_API = '${DEMO_API:-<NOT SET>}'"
-          if [ -z "$DEMO_API" ]; then
-            echo "::warning::ZEKT_DEMO_API variable is not set! Progress reporting will not work."
-          else
-            HTTP_CODE=$(curl -s -o /tmp/curl_response.txt -w "%{http_code}" -X POST "${DEMO_API}/api/demo/progress" \
-              -H "Content-Type: application/json" \
-              -H "Authorization: Bearer ${ZEKT_OIDC_TOKEN}" \
-              -d "{
-                \"correlationId\": \"$CORRELATION\",
-                \"workflow\": \"consumer\",
-                \"step\": 1,
-                \"totalSteps\": 4,
-                \"status\": \"in_progress\",
-                \"message\": \"Event received from provider\",
-                \"runId\": ${{ github.run_id }},
-                \"runUrl\": \"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"
-              }") || HTTP_CODE="000"
-            echo "📡 Progress report: HTTP $HTTP_CODE"
-            cat /tmp/curl_response.txt 2>/dev/null && echo
-            if [ "$HTTP_CODE" != "200" ]; then
-              echo "::warning::Progress report failed with HTTP $HTTP_CODE"
-            fi
-          fi
-
-      # ── Step 2: Checkout & write page ─────────────────────────────────
-      - name: "Checkout repo"
+      - name: Check out this repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # remove-old-pages.sh reads each page's commit date
+          fetch-depth: 0 # remove-old-pages.sh reads each page's commit date
 
-      - name: "Step 2: Write page file"
+      - name: "Step 1: Receive the event"
         run: |
-          CORRELATION="${{ steps.init.outputs.correlation }}"
-          HTML_B64="${{ github.event.client_payload.zekt.payload.html_b64 }}"
-
-          # Create directory for this demo
-          DEPLOY_DIR="docs/demo-${CORRELATION}"
-          mkdir -p "$DEPLOY_DIR"
-
-          # Decode and write HTML
-          echo "$HTML_B64" | base64 -d > "$DEPLOY_DIR/index.html"
-
-          FILE_SIZE=$(wc -c < "$DEPLOY_DIR/index.html")
-          echo "✅ Written to $DEPLOY_DIR/index.html ($FILE_SIZE bytes)"
-
-          DEMO_API="${{ vars.ZEKT_DEMO_API }}"
-          if [ -z "$DEMO_API" ]; then
-            echo "::warning::ZEKT_DEMO_API not set — skipping progress report"
-          else
-            HTTP_CODE=$(curl -s -o /tmp/curl_response.txt -w "%{http_code}" -X POST "${DEMO_API}/api/demo/progress" \
-              -H "Content-Type: application/json" \
-              -H "Authorization: Bearer ${ZEKT_OIDC_TOKEN}" \
-              -d "{
-                \"correlationId\": \"$CORRELATION\",
-                \"workflow\": \"consumer\",
-                \"step\": 2,
-                \"totalSteps\": 4,
-                \"status\": \"in_progress\",
-                \"message\": \"Page written to repo ✅\"
-              }") || HTTP_CODE="000"
-            echo "📡 Progress report: HTTP $HTTP_CODE"
-            cat /tmp/curl_response.txt 2>/dev/null && echo
-            if [ "$HTTP_CODE" != "200" ]; then
-              echo "::warning::Progress report failed with HTTP $HTTP_CODE"
-            fi
+          # The id becomes a folder name.
+          if [[ ! "$CORRELATION_ID" =~ ^demo-[0-9a-f]{32}$ ]]; then
+            echo "::error::The demo id in the event is not valid."
+            exit 1
           fi
+          node .github/scripts/report-progress.mjs 1 in_progress "Received the event from Zekt"
 
-      # ── Step 3: Commit & push (triggers GitHub Pages) ─────────────────
-      - name: "Step 3: Deploy to GitHub Pages"
+      - name: "Step 2: Write the page"
+        env:
+          HTML_B64: ${{ github.event.client_payload.zekt.payload.html_b64 }}
         run: |
-          CORRELATION="${{ steps.init.outputs.correlation }}"
+          mkdir -p "docs/demo-$CORRELATION_ID"
+          printf '%s' "$HTML_B64" | base64 -d > "docs/demo-$CORRELATION_ID/index.html"
+          if [ ! -s "docs/demo-$CORRELATION_ID/index.html" ]; then
+            echo "FAILURE_REASON=The event carried no page." >> "$GITHUB_ENV"
+            exit 1
+          fi
+          node .github/scripts/report-progress.mjs 2 in_progress "Wrote your page to this repository"
 
-          git config user.name "zekt-deploy-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
+      - name: "Step 3: Publish it"
+        run: |
           # Also here, not only in the nightly cleanup: GitHub switches off schedules in a public repository without
           # activity for 60 days. A failed cleanup never stops the visitor's page.
           bash .github/scripts/remove-old-pages.sh || echo "::warning::Could not remove old demo pages"
 
-          git add docs/
-          git commit -m "🚀 Deploy demo page: $CORRELATION"
-          git push
-
-          echo "✅ Committed and pushed — GitHub Pages will rebuild"
-
-          DEMO_API="${{ vars.ZEKT_DEMO_API }}"
-          if [ -z "$DEMO_API" ]; then
-            echo "::warning::ZEKT_DEMO_API not set — skipping progress report"
-          else
-            HTTP_CODE=$(curl -s -o /tmp/curl_response.txt -w "%{http_code}" -X POST "${DEMO_API}/api/demo/progress" \
-              -H "Content-Type: application/json" \
-              -H "Authorization: Bearer ${ZEKT_OIDC_TOKEN}" \
-              -d "{
-                \"correlationId\": \"$CORRELATION\",
-                \"workflow\": \"consumer\",
-                \"step\": 3,
-                \"totalSteps\": 4,
-                \"status\": \"in_progress\",
-                \"message\": \"Deployed to GitHub Pages ✅\"
-              }") || HTTP_CODE="000"
-            echo "📡 Progress report: HTTP $HTTP_CODE"
-            cat /tmp/curl_response.txt 2>/dev/null && echo
-            if [ "$HTTP_CODE" != "200" ]; then
-              echo "::warning::Progress report failed with HTTP $HTTP_CODE"
-            fi
+          if ! bash .github/scripts/commit-pages.sh "Deploy demo page: $CORRELATION_ID"; then
+            echo "FAILURE_REASON=The page could not be pushed. Several visitors were publishing at once." >> "$GITHUB_ENV"
+            exit 1
           fi
+          node .github/scripts/report-progress.mjs 3 in_progress "Published. Waiting for GitHub Pages"
 
-      # ── Step 4: Verify live & report URL ──────────────────────────────
-      - name: "Step 4: Verify & report URL"
+      - name: "Step 4: Check that it is online"
         run: |
-          CORRELATION="${{ steps.init.outputs.correlation }}"
-          DEPLOYED_URL="https://zekt-dev-org.github.io/zekt-demo-consumer/demo-${CORRELATION}/"
-
-          # Wait for Pages to propagate
-          echo "⏳ Waiting for GitHub Pages propagation..."
-          sleep 8
-
-          # Verify page is accessible (retry up to 3 times)
-          for i in 1 2 3; do
-            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$DEPLOYED_URL" || echo "000")
-            echo "📡 Attempt $i: HTTP $HTTP_STATUS"
-            if [ "$HTTP_STATUS" = "200" ]; then
-              break
-            fi
-            sleep 5
-          done
-
-          # Report completion with deployed URL
-          DEMO_API="${{ vars.ZEKT_DEMO_API }}"
-          if [ -z "$DEMO_API" ]; then
-            echo "::warning::ZEKT_DEMO_API not set — skipping final progress report"
-          else
-            HTTP_CODE=$(curl -s -o /tmp/curl_response.txt -w "%{http_code}" -X POST "${DEMO_API}/api/demo/progress" \
-              -H "Content-Type: application/json" \
-              -H "Authorization: Bearer ${ZEKT_OIDC_TOKEN}" \
-              -d "{
-                \"correlationId\": \"$CORRELATION\",
-                \"workflow\": \"consumer\",
-                \"step\": 4,
-                \"totalSteps\": 4,
-                \"status\": \"completed\",
-                \"message\": \"Page is LIVE at $DEPLOYED_URL\",
-                \"deployedUrl\": \"$DEPLOYED_URL\"
-              }") || HTTP_CODE="000"
-            echo "📡 Final progress report: HTTP $HTTP_CODE"
-            cat /tmp/curl_response.txt 2>/dev/null && echo
-            if [ "$HTTP_CODE" != "200" ]; then
-              echo "::warning::Final progress report failed with HTTP $HTTP_CODE"
-            fi
+          DEPLOYED_URL="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/demo-$CORRELATION_ID/"
+          if ! bash .github/scripts/wait-until-online.sh "$DEPLOYED_URL" 120; then
+            echo "FAILURE_REASON=GitHub Pages did not put the page online within two minutes." >> "$GITHUB_ENV"
+            exit 1
           fi
+          export DEPLOYED_URL
+          node .github/scripts/report-progress.mjs 4 completed "Your page is online"
 
-          echo ""
-          echo "🎉 ════════════════════════════════════════════"
-          echo "   Page is LIVE!"
-          echo "   $DEPLOYED_URL"
-          echo "   ════════════════════════════════════════════"
+      - name: Report a failure
+        if: failure() || cancelled()
+        run: node .github/scripts/report-progress.mjs next failed "${FAILURE_REASON:-This workflow stopped before it finished. Its run says why.}"
