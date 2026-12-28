@@ -5,25 +5,20 @@ on:
     - cron: '0 3 * * *'   # Daily at 3:00 AM UTC
   workflow_dispatch:       # Allow manual trigger
 
+permissions:
+  contents: write
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: "Checkout repo"
+      - name: Check out this repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0   # Full history for commit date checking
 
-      - name: "Delete old demo directories"
+      - name: Remove old demo pages
         run: |
           bash .github/scripts/remove-old-pages.sh
-
-          git add docs/
-          if git diff --cached --quiet; then
-            echo "✅ No old demo pages to clean up"
-          else
-            git config user.name "zekt-deploy-bot"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "🧹 Cleanup: removed old demo pages"
-            git push
-          fi
+          bash .github/scripts/commit-pages.sh "Cleanup: removed old demo pages"

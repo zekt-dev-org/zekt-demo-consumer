@@ -1,68 +1,35 @@
 # zekt-demo-consumer
 
-**Ship It Demo — Consumer Repository**
+The second of the two repositories behind the live demo on
+[www.zekt.dev](https://www.zekt.dev/zekt-demo.html#dispatch).
 
-Part of the [Zekt](https://www.zekt.dev) "Ship It 🚀" live deploy demo (Spec 030).
-
-## Purpose
-
-This repository acts as the **Consumer** in the Zekt demo pipeline. When the Provider generates an HTML page and dispatches it through Zekt, this workflow:
-
-1. **Receives** the Zekt event containing the generated HTML page (base64-encoded)
-2. **Writes** the page to `docs/demo-{correlationId}/index.html`
-3. **Commits and pushes**, triggering a GitHub Pages rebuild
-4. **Verifies** the page is live and reports the URL back to the Zekt backend
-
-The visitor on the demo page then sees the live URL and can open/share it.
-
-## Architecture
+[zekt-demo-provider](https://github.com/zekt-dev-org/zekt-demo-provider) builds a small web page and sends it, as one
+event, to Zekt. This repository subscribes to that event and publishes the page. It has no token for the other
+repository, and the other has none for this one.
 
 ```
-zekt-demo-provider → zekt-action → Zekt Mesh → [THIS REPO] → GitHub Pages → Live URL
+visitor → zekt-demo-provider → Zekt → this repository → GitHub Pages
 ```
 
-## Workflows
+## What to look at
 
-| Workflow | Trigger | Purpose |
-|----------|---------|---------|
-| `zekt-ship-it-consumer.yml` | `repository_dispatch` (Zekt event) | Deploy a demo page |
-| `cleanup-old-demos.yml` | Scheduled (daily 3 AM UTC) + manual | Delete demo pages older than 24 hours |
+| File | What it shows |
+|---|---|
+| [`zekt-ship-it-consumer.yml`](.github/workflows/zekt-ship-it-consumer.yml) | Receiving an event: a plain `repository_dispatch`, with the payload at `github.event.client_payload.zekt.payload` |
+| [`commit-pages.sh`](.github/scripts/commit-pages.sh) | Publishing when somebody else publishes at the same moment |
+| [`wait-until-online.sh`](.github/scripts/wait-until-online.sh) | Reporting success only when the page answers |
+| [`report-progress.mjs`](.github/scripts/report-progress.mjs) | How the demo page knows how far the run is. Only the demo needs this |
 
-## GitHub Pages
+What the event carries reaches a script through `env:`, never as an expression inside `run:`. Copy that part too.
 
-Pages are served from the `docs/` directory on the `main` branch.
+## Pages
 
-- **Root:** `https://zekt-dev-org.github.io/zekt-demo-consumer/`
-- **Demo pages:** `https://zekt-dev-org.github.io/zekt-demo-consumer/demo-{correlationId}/`
+Pages are served from `docs/` on `main`, at
+`https://zekt-dev-org.github.io/zekt-demo-consumer/demo-<demo id>/`. A page is removed once it is more than 24 hours
+old, by the nightly cleanup and by every new deploy.
 
-## Setup
+## Variables
 
-### 1. Enable GitHub Pages
-
-1. Go to **Settings → Pages**
-2. Source: **Deploy from a branch**
-3. Branch: `main`, Folder: `/docs`
-4. Click **Save**
-
-### 2. Repository Variable
-
-Set `ZEKT_DEMO_API` under **Settings → Secrets and variables → Actions → Variables**:
-
-| Name | Value |
-|------|-------|
-| `ZEKT_DEMO_API` | `https://<your-zekt-backend-url>` |
-
-### 3. Requirements
-
-- Repository must be **public** (free GitHub Pages + free Actions)
-- The `docs/` directory must exist with at least `index.html`
-
-## Cleanup
-
-Demo pages older than 24 hours are deleted by the nightly cleanup workflow, and by every new deploy. You can also trigger cleanup manually from the **Actions** tab.
-
-## Related
-
-- **Provider repo:** [zekt-dev-org/zekt-demo-provider](https://github.com/zekt-dev-org/zekt-demo-provider)
-- **Main platform:** [zekt-dev-org/zektMainWeb](https://github.com/zekt-dev-org/zektMainWeb)
-- **Spec plan:** `specs/030-chess-ai-demo/` in `zektMainWeb`
+| Variable | Value |
+|---|---|
+| `ZEKT_DEMO_API` | Where progress is reported: `https://www.zekt.dev` |
